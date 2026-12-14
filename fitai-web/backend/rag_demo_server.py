@@ -11,6 +11,8 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
+from beginner_plan import IntakeState, intake_reply
+from coach_intent import route as coach_route
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -77,6 +79,8 @@ app.add_middleware(
 
 class AskBody(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    beginner_plan: IntakeState | None = None
+    coach_context: str | None = Field(default=None, max_length=96000)
 
 # ===== 4. 簡易文字檢索 =====
 
@@ -205,6 +209,25 @@ def ask(
             status_code=400,
             detail="請輸入問題"
         )
+
+    if body.coach_context is not None and (body.beginner_plan is None or body.beginner_plan.revision is not None):
+        if client is None:
+            raise HTTPException(status_code=503, detail="教練意圖辨識尚未設定 OPENAI_API_KEY")
+        try:
+            context = json.loads(body.coach_context)
+            if not isinstance(context.get("days"), list) or len(context["days"]) > 7:
+                raise ValueError("days")
+        except (TypeError, AttributeError, ValueError):
+            raise HTTPException(status_code=422, detail="課表摘要格式錯誤")
+        try:
+            result = coach_route(client, MODEL, question, context)
+        except Exception as exc:
+            log.error("Coach intent failed: %s", type(exc).__name__)
+            raise HTTPException(status_code=502, detail="意圖辨識暫時無法完成，請重試。")
+        if result is not None:
+            return result
+    elif body.beginner_plan is not None:
+        return intake_reply(body.beginner_plan, question)
 
     # A. 搜尋 WHO 知識庫
     hits = retrieve(question)

@@ -70,7 +70,9 @@ function refreshAfterStateChange(){   // 雲端合併後 S 換成新的內容，
   if(!rk.on)rkRender();renderSched();renderFood();renderWeights();renderPresets();renderAch();refreshGameLobby();renderAccount();
 }
 (async()=>{   // 等帳號登入狀態確認後再畫出其餘畫面
-await initializeAccount();bdLastReps=S.reps;
+await initializeAccount();
+trainingSync.sync();
+bdLastReps=S.reps;
 renderMusic();showInstall();renderFacing();renderVoice();applyBody();calc();renderCoachPlan();renderStats(true);renderHist();chRefresh();renderNinja();renderRun();renderPose();rkRender();rkRecover();plan();
 renderFriends();if(S.me.name&&!S.me.code)ensureFriendCode();setTimeout(handleInvite,600);
 idle(()=>{listCams();renderSched();renderFood();renderGuide();renderWeights();renderPresets();renderAch()});   // 第一次畫面先出來，其餘慢慢補

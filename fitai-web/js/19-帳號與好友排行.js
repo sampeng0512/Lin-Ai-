@@ -276,7 +276,12 @@ $('#accountForm').onsubmit=async e=>{
 };
 $('#accountRecover').onclick=async()=>{
   const email=$('#accountEmail').value.trim();if(!email){showAccountStatus('請先輸入註冊用的電子郵件。',true);return}
-  try{await accountAuthRequest('recover',{email});showAccountStatus('若此電子郵件已註冊，密碼重設信已寄出。')}catch(error){showAccountStatus(accountErrorText(error),true)}
+  const btn=$('#accountRecover');
+  if(btn.disabled)return;
+  const callback=new URL('./reset-password.html',location.href);
+  btn.disabled=true;
+  try{await accountAuthRequest('recover?redirect_to='+encodeURIComponent(callback.href),{email});showAccountStatus('若此電子郵件已註冊，密碼重設信已寄出。')}catch(error){showAccountStatus(accountErrorText(error),true)}
+  finally{btn.disabled=false}
 };
 $('#accountResend').onclick=async()=>{
   const email=$('#accountEmail').value.trim();if(!email){showAccountStatus('請先輸入註冊用的電子郵件。',true);return}

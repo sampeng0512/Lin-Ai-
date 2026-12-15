@@ -1,15 +1,15 @@
-/* 週課表的執行、紀錄與回顧。資料存在目前瀏覽器。 */
+/* 週課表的執行、紀錄與回顧。由課表同步模組分帳號保存。 */
 const fitaiWeeklyTraining = (() => {
   const dayNames = '一二三四五六日';
-  const logKey = 'fitai_weekly_training_records_v1';
+
 
   function readLog(){
-    try{return JSON.parse(localStorage.getItem(logKey)) || {}}
+    try{return trainingSync.read().log || {}}
     catch{return {}}
   }
 
-  function writeLog(log){
-    try{localStorage.setItem(logKey, JSON.stringify(log)); return true}
+  function writeLog(log,record){
+    try{trainingSync.saveLog(log,record); return true}
     catch{return false}
   }
 
@@ -63,6 +63,58 @@ const fitaiWeeklyTraining = (() => {
     ].join(' ');
   }
 
+  function addFeelOptions(feel){
+    for(const [value, title] of [['ok','剛好、動作穩定'],['light','太輕、動作穩定'],['heavy','太重或動作不穩'],['pain','有疼痛或不適']]){
+      const option = element('option', title);
+      option.value = value;
+      feel.append(option);
+    }
+  }
+
+  // 只更新原本那筆紀錄。日期、動作、器材、試重標記和同步時間戳由原紀錄保留。
+  function recordEditor(plan,day,original,move,onSave,onCancel){
+    const form=element('form','','stack');
+    form.dataset.recordEditor='true';
+    form.style.cssText='padding:14px;border-radius:14px;background:var(--card);border:1px solid var(--teal);min-width:0';
+    const weight=original.weight==null?null:field(form,'重量（'+(move?.weightUnit||'公斤')+'）',element('input'));
+    if(weight)Object.assign(weight,{type:'number',inputMode:'decimal',min:'0',max:'99999.999',step:'0.001',required:true,value:String(original.weight)});
+    const counts=field(form,'各組'+(original.countUnit||move?.countUnit||'下')+'（每組用逗號分隔）',element('input'));
+    Object.assign(counts,{value:original.counts.join('、'),required:true,maxLength:64});
+    const feel=field(form,'訓練感受',element('select'));
+    addFeelOptions(feel);
+    feel.value=original.feel||'ok';
+    const status=element('div','','small');
+    status.setAttribute('role','alert');
+    const actions=element('div','','row');
+    const save=element('button','儲存修改','btn teal');
+    save.type='submit';
+    actions.append(save,button('取消',onCancel));
+    form.append(status,actions);
+    form.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();onCancel()}};
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(!isTrainingToday(plan,day)){
+        status.textContent='已跨日，這筆紀錄只能查看。';return;
+      }
+      const values=counts.value.trim().split(/[、，,\s]+/);
+      if(!values.every(x=>/^\d+$/.test(x)&&Number(x)>0&&Number(x)<=2147483647)){
+        status.textContent='每組請填正整數，例如 12、10、8。';return;
+      }
+      if(!form.reportValidity())return;
+      const log=readLog();
+      const index=(log.records||[]).findIndex(r=>r.day===original.day&&r.id===original.id&&r.equipment===original.equipment);
+      const current=log.records?.[index];
+      if(!current||current.weight!==original.weight||current.feel!==original.feel||String(current.counts)!==String(original.counts)){
+        status.textContent='紀錄已變動，請取消並重新開啟紀錄。';return;
+      }
+      const updated={...current,weight:weight?Number(weight.value):null,counts:values.map(Number),feel:feel.value};
+      log.records[index]=updated;
+      if(!writeLog(log,updated)){status.textContent='未能保存修改，請稍後再試。';return}
+      onSave(updated);
+    };
+    return form;
+  }
+
   function exerciseCard(plan, day, exercise, refreshSummary){
     const card = element('details', '', 'card stack');
     const count = exercise.min === exercise.max ? exercise.min : `${exercise.min}～${exercise.max}`;
@@ -75,8 +127,8 @@ const fitaiWeeklyTraining = (() => {
     const equipment = field(form, '實際器材（換一台時請用不同名稱）', element('input'));
     equipment.required = true;
     equipment.maxLength = 64;
-    const todayRecords=(readLog().records||[]).filter(item=>item.day===dayKey(plan,day) && item.id===exercise.id);
-    equipment.value = todayRecords[0]?.equipment || exercise.equipment;
+    const todayRecords=()=>(readLog().records||[]).filter(item=>item.day===dayKey(plan,day) && item.id===exercise.id);
+    equipment.value = todayRecords()[0]?.equipment || exercise.equipment;
     const previous = element('p', '', 'small');
     const refreshRecord = () => {
       const record = latestRecord(readLog(), exercise, equipment.value.trim());
@@ -100,13 +152,9 @@ const fitaiWeeklyTraining = (() => {
     counts.required = true;
     counts.maxLength = 64;
     const feel = field(form, '這次的感覺', element('select'));
-    for(const [value, title] of [['ok','剛好、動作穩定'],['light','太輕、動作穩定'],['heavy','太重或動作不穩'],['pain','有疼痛或不適']]){
-      const option = element('option', title);
-      option.value = value;
-      feel.append(option);
-    }
+    addFeelOptions(feel);
     function restoreInputs(){
-      const saved=todayRecords.find(item=>item.equipment===equipment.value.trim());
+      const saved=todayRecords().find(item=>item.equipment===equipment.value.trim());
       if(weight)weight.value=saved?.weight??'';
       counts.value=saved?saved.counts.join('、'):'';
       feel.value=saved?.feel||'ok';
@@ -114,6 +162,9 @@ const fitaiWeeklyTraining = (() => {
     }
     restoreInputs();
     equipment.oninput=restoreInputs;
+    card.refreshSavedRecord=r=>{
+      if(exercise.id===r.id && equipment.value.trim()===r.equipment)restoreInputs();
+    };
     if(!isTrainingToday(plan,day)){
       if(exercise.weighted)card.append(element('p', instruction(exercise), 'small'));
       return card;
@@ -137,23 +188,23 @@ const fitaiWeeklyTraining = (() => {
       }
       const log = readLog();
       const key = dayKey(plan, day);
+      const prior=(log.records||[]).find(r=>r.day===key&&r.id===exercise.id&&r.equipment===equipmentName);
       const record = {
+        stamp:prior?.stamp,trial:prior?.trial??(exercise.weighted && !latestRecord(log,exercise,equipmentName)),
         day:key, id:exercise.id, name:exercise.name, countUnit:exercise.countUnit, equipment:equipmentName, counts:values,
         weight:weight ? Number(weight.value) : null, feel:feel.value
       };
       log.records = [record, ...(log.records||[]).filter(item=>
         item.day!==key || item.id!==exercise.id || item.equipment!==equipmentName
       )].slice(0, 500);
-      if(!writeLog(log)){
+      if(!writeLog(log,record)){
         status.textContent = '目前無法保存紀錄。';
         return;
       }
       status.textContent = record.feel === 'pain'
         ? '已記錄不適。請先停止該動作，週回顧會保留此提醒。'
-        : '已保存。下次打開同一個動作並選用同一台器材時可查看。';
-      const existing=todayRecords.findIndex(item=>item.equipment===equipmentName);
-      if(existing>=0)todayRecords.splice(existing,1);
-      todayRecords.unshift(record);
+        : '已保存至本機。請查看課表同步狀態。';
+
       refreshSummary();
       refreshRecord();
     };
@@ -318,6 +369,7 @@ const fitaiWeeklyTraining = (() => {
       if(editable)card.append(controls);
       const summary=element('div','','stack');
       function refreshSummary(){
+        summary.closeEditor=null;
         summary.replaceChildren();
         const actual=(readLog().records||[]).filter(record=>record.day===dayKey(plan,day));
         if(actual.length){
@@ -327,7 +379,37 @@ const fitaiWeeklyTraining = (() => {
             const move=exercises.find(item=>item.id===record.id);
             const load=record.weight==null?'':record.weight+' '+(move?.weightUnit||'kg')+'｜';
             const feeling={light:'太輕',ok:'剛好',heavy:'太重',pain:'有不適'}[record.feel]||'';
-            summary.append(element('p',`${move?.name||record.name||record.id}（${record.equipment}）｜${load}${record.counts.join('、')} ${move?.countUnit||record.countUnit||'下'}｜${feeling}`,'small'));
+            const row=element('div','','row');
+            row.style.cssText='flex-wrap:wrap;gap:8px;align-items:center';
+            const title=move?.name||record.name||record.id;
+            const label=element('p',title+'（'+record.equipment+'）｜'+load+record.counts.join('、')+' '+(record.countUnit||move?.countUnit||'下')+'｜'+feeling,'small');
+            label.style.cssText='flex:1 1 190px;overflow-wrap:anywhere;margin:0';
+            row.append(label);
+            summary.append(row);
+            if(isTrainingToday(plan,day)){
+              const edit=button('修改',()=>{
+                if(!isTrainingToday(plan,day)){refreshSummary();return}
+                summary.closeEditor?.();
+                edit.hidden=true;
+                const close=()=>{form.remove();edit.hidden=false;summary.closeEditor=null;edit.focus()};
+                const form=recordEditor(plan,day,record,move,updated=>{
+                  for(const detail of card.querySelectorAll('details'))detail.refreshSavedRecord?.(updated);
+                  refreshSummary();
+                  const message=element('p',title+' 已儲存至本機。'+(updated.feel==='pain'?'已記錄不適，請先停止這個動作。':''),'small');
+                  message.setAttribute('role','status');
+                  const syncNote=element('p',$('#trainingStatus').textContent,'small mute');
+                  syncNote.dataset.logSync='true';
+                  syncNote.setAttribute('role','status');
+                  summary.prepend(message,syncNote);
+                },close);
+                summary.closeEditor=close;
+                row.after(form);
+                form.querySelector('input').focus();
+              });
+              edit.dataset.recordEdit='true';
+              edit.setAttribute('aria-label','修改'+title+'（'+record.equipment+'）');
+              row.append(edit);
+            }
           }
         }else if(!editable)summary.append(element('p','這天尚無訓練紀錄。','small mute'));
       }

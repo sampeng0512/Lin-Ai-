@@ -910,6 +910,11 @@
           <button class="btn ghost" id="beginnerPlanStart" type="button">生成課表</button>
           <button class="btn ghost" id="beginnerPlanExit" type="button" hidden>返回 WHO 問答</button>
         </div>
+        <div class="row">
+          <span class="small grow" role="status" id="trainingStatus"></span>
+          <button type="button" class="btn ghost" id="trainingRetry" hidden>同步課表</button>
+          <button type="button" class="btn ghost" id="trainingImport" hidden>匯入本機課表</button>
+        </div>
         <div class="chat" id="chat"></div>
         <div class="row" style="align-items:flex-end">
           <textarea id="chatIn" rows="2" class="grow" placeholder="輸入想詢問教練的問題" style="flex:1 1 240px"></textarea>
@@ -1013,6 +1018,7 @@
 <script defer src="js/05-訓練計時器.js"></script>
 <script defer src="js/06-挑戰與小遊戲.js"></script>
 <script defer src="js/07-身體數據與菜單.js"></script>
+<script defer src="js/08-課表同步.js"></script>
 <script defer src="js/08-週課表執行.js"></script>
 <script defer src="js/08-AI教練.js"></script>
 <script defer src="js/09-喝水提醒.js"></script>

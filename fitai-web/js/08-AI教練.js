@@ -55,12 +55,12 @@ function md(src){
 }
 let asking=false;
 let beginnerPlan=null;
-const WORKOUT_STORAGE_KEY='fitai_beginner_weekly_plan_v1';
+
 let savedWorkout=readSavedWorkout();
 
 function readSavedWorkout(){
   try{
-    const plan=JSON.parse(localStorage.getItem(WORKOUT_STORAGE_KEY));
+    const plan=trainingSync.read().plan;
     return typeof plan?.workout==='string' && typeof plan?.weekStart==='string'?plan:null;
   }catch(e){return null}
 }
@@ -77,6 +77,11 @@ function nextMonday(date=new Date()){
   return localDateKey(monday);
 }
 
+function thisMonday(date=new Date()){
+  return workoutDate(nextMonday(date),-7);
+}
+let intakeWeek=null;
+
 function workoutDate(start, offset){
   const date=new Date(start+'T00:00:00');
   date.setDate(date.getDate()+offset);
@@ -90,7 +95,8 @@ function workoutRange(plan){
 function workoutHistory(current, nextWeek){
   const history={...current?.history};
   if(current && current.weekStart!==nextWeek){
-    history[current.weekStart]=snapshotWorkout(current);
+    const {history:older,previous,...single}=current;
+    history[current.weekStart]=single;
   }
   delete history[nextWeek];
   return history;
@@ -145,7 +151,7 @@ function workoutConversation(text){
 
 function saveWorkout(data){
   const current=readSavedWorkout()||savedWorkout;
-  const weekStart=nextMonday();
+  const weekStart=intakeWeek||thisMonday();
   const plan={
     workout:data.workout,
     days:data.workout_days,
@@ -155,7 +161,7 @@ function saveWorkout(data){
     weekStart, history:workoutHistory(current,weekStart),
     version:(current?.version||0)+1
   };
-  try{localStorage.setItem(WORKOUT_STORAGE_KEY,JSON.stringify(plan))}
+  try{trainingSync.savePlan(plan)}
   catch(e){return '課表已產生，瀏覽器目前無法保存。'}
   savedWorkout=plan;
   showWorkoutPanel(plan);
@@ -224,7 +230,7 @@ function saveWorkoutRevision(base, revision){
     plan.goal=replacement.goal;
     plan.guidance={};
   }
-  try{localStorage.setItem(WORKOUT_STORAGE_KEY,JSON.stringify(plan))}
+  try{trainingSync.savePlan(plan)}
   catch(e){return {message:'瀏覽器目前無法保存這次調整，先保留原課表。'}}
   savedWorkout=plan;
   showWorkoutPanel(plan);
@@ -240,7 +246,7 @@ function showWorkoutPanel(plan){
     try{
       nextPlan.history=workoutHistory(latest,nextPlan.weekStart);
       nextPlan.previous=snapshotWorkout(readSavedWorkout()||savedWorkout||plan);
-      localStorage.setItem(WORKOUT_STORAGE_KEY,JSON.stringify(nextPlan));
+      trainingSync.savePlan(nextPlan);
     }catch(e){return false}
     savedWorkout=nextPlan;
     refreshWorkoutButtons();
@@ -401,7 +407,10 @@ async function ask(text){
       const err=new Error(typeof data?.detail==='string'?data.detail:('HTTP '+r.status));
       err.status=r.status;throw err;
     }
-    const reply=typeof data?.answer==='string'?data.answer:'後端未傳回回答。';
+    let reply=typeof data?.answer==='string'?data.answer:'後端未傳回回答。';
+    if(data?.beginner_plan && intakeWeek && !revisionBase){
+      reply=reply.replace(/下週哪幾天能去[？?]/g,workoutRange({weekStart:intakeWeek})+' 哪幾天能去？');
+    }
     if(coachMode){
       let message=reply;
       if(data.workout_revision && revisionBase){
@@ -447,6 +456,7 @@ async function ask(text){
       const hasWorkout=typeof data.workout==='string' && data.workout;
       const hasDays=Array.isArray(data.workout_days) && data.workout_days.length;
       const saved=hasWorkout && hasDays?saveWorkout(data):'';
+      if(data.beginner_plan.complete)intakeWeek=null;
       refreshWorkoutButtons();
       wait.textContent=saved?`${reply}\n\n${saved}`:reply;
       if(savedWorkout && savedWorkout.workout===data.workout && hasDays){
@@ -519,6 +529,44 @@ $('#chatSend').onclick=()=>ask($('#chatIn').value);
 $('#chatIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();ask($('#chatIn').value)}});
 function startBeginnerIntake(){
   if(asking)return;
+  const dialog=document.createElement('dialog');
+  dialog.setAttribute('aria-label','選擇課表開始週');
+  dialog.style.cssText='width:min(440px,92vw);margin:auto;border:1px solid #2b4352;border-radius:20px;padding:22px;background:#101f2a;color:#eaf4fa;max-height:90vh;overflow:auto';
+  const choices=document.createElement('div');
+  choices.style.cssText='display:grid;gap:12px';
+  dialog.append(choices);
+  const title=document.createElement('strong');
+  title.textContent='你希望從哪一週開始？';
+  title.style.fontSize='1.2rem';
+  choices.append(title);
+  const today=new Date(),current=readSavedWorkout();
+  for(const [name,start] of [['本週',thisMonday(today)],['下週',nextMonday(today)]]){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='btn '+(name==='本週'?'teal':'ghost');
+    button.dataset.weekStart=start;
+    const exists=current?.weekStart===start||current?.history?.[start];
+    button.textContent=name+'開始　'+start.slice(5).replace('-','/')+' ～ '+workoutDate(start,6).slice(5).replace('-','/')+(exists?'（已有課表）':'');
+    button.onclick=()=>{
+      dialog.close();
+      intakeWeek=start;
+      addMsg('user',name+'開始，'+workoutRange({weekStart:start}));
+      beginWeekIntake();
+    };
+    choices.append(button);
+  }
+  const note=document.createElement('span');
+  note.className='small';
+  note.textContent='每週從週一到週日。只有當天可以填寫紀錄，已過的日期只能查看。重新生成只更新選定週次。';
+  const cancel=document.createElement('button');
+  cancel.type='button';cancel.className='btn ghost';cancel.textContent='取消';
+  cancel.onclick=()=>dialog.close();
+  choices.append(note,cancel);
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+function beginWeekIntake(){
   setBeginnerPlan({answers:[]});
   $('#weeklyTraining').hidden=true;
   addMsg('ai','你最想透過訓練改善什麼？例如想增加肌肉，或讓爬樓梯更輕鬆。');
@@ -558,7 +606,7 @@ planReviseButton.onclick=showSavedWorkout;
 $('#beginnerPlanStart').onclick=()=>{
   if(asking)return;
   if(!(readSavedWorkout()||savedWorkout)){startBeginnerIntake();return}
-  const message=addMsg('ai','你想重新生成下週課表，還是調整已保存的課表？');
+  const message=addMsg('ai','你想生成新課表，還是調整已保存的課表？');
   for(const [title,action] of [['生成新課表',startBeginnerIntake],['調整課表',startWorkoutRevision]]){
     const choice=document.createElement('button');
     choice.type='button';

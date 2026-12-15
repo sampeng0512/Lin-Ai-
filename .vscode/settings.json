@@ -1,4 +1,6 @@
 {
+    "liveServer.settings.root": "/fitai-web",
+    "liveServer.settings.port": 5500,
     "python.terminal.useEnvFile": true,
     "python.defaultInterpreterPath": "${workspaceFolder}\\fitai-web\\backend\\.venv\\Scripts\\python.exe"
 }
